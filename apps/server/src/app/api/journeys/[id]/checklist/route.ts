@@ -1,10 +1,11 @@
-import { checklistPatchSchema } from '@sos/shared';
-import { json, parseBody, parseUuidParam, route } from '@/lib/http';
+import { api } from '@sos/shared';
+import { parseBody, parseParams, respond, route } from '@/lib/http';
 import { requireAuth } from '@/lib/auth';
 import { setChecklistItem } from '@/services/journeys';
 
-export const PATCH = route<{ id: string }>(async (req, { id }) => {
+export const PATCH = route<{ id: string }>(async (req, params) => {
   const auth = await requireAuth(req);
-  const { item_id, completed } = await parseBody(req, checklistPatchSchema);
-  return json(await setChecklistItem(auth, parseUuidParam(id), item_id, completed));
+  const { id } = parseParams(api.setChecklistItem, params);
+  const { item_id, completed } = await parseBody(req, api.setChecklistItem.body);
+  return respond(api.setChecklistItem, 200, await setChecklistItem(auth, id, item_id, completed));
 });
