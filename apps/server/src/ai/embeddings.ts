@@ -39,7 +39,7 @@ export async function embedPendingChunks(limit = 200, jobId?: string): Promise<n
   const db = adminDb();
   const data = maybe(await db.from('document_chunks').select('id, content').is('embedding', null).order('id').limit(limit), 'embeddings.ts:data');
   if (!data?.length) return 0;
-  const vectors = await embedTexts(data.map((c) => c.content as string), { jobId });
+  const vectors = await embedTexts(data.map((c) => c.content), { jobId });
   const { id: modelId } = embeddingModel();
   const now = new Date().toISOString();
   for (const [i, c] of data.entries()) {

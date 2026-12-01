@@ -1,7 +1,7 @@
 /** F8 PR 연결·상태 추적 + F7 리뷰 해석. */
 import type { LinkedPr, ReviewInterpretation } from '@sos/shared';
 import { LIMITS, reviewInterpretationModelOutputSchema } from '@sos/shared';
-import { adminDb, must, maybe } from '@/lib/supabase';
+import { adminDb, must, maybe, sqlNull } from '@/lib/supabase';
 import { badRequest, conflict, forbidden, HttpError, mapRpcError, notFound, tooMany, unavailable } from '@/lib/http';
 import { logWarn } from '@/lib/log';
 import type { AuthContext } from '@/lib/auth';
@@ -30,7 +30,7 @@ function githubHttpError(e: GitHubError): HttpError {
 async function loadOwnLinkedPr(auth: AuthContext, linkedPrId: string): Promise<LinkedPrRow> {
   const data = maybe(await auth.db.from('linked_prs').select('*').eq('id', linkedPrId).maybeSingle(), 'prs.ts:data');
   if (!data) throw notFound('linked pr');
-  return data as LinkedPrRow;
+  return data;
 }
 
 function dto(p: LinkedPrRow): LinkedPr {
@@ -43,7 +43,7 @@ export async function linkPr(auth: AuthContext, journeyId: string, url: string):
   if (!parsed) throw badRequest('https://github.com/{owner}/{repo}/pull/{번호} 형식의 공개 PR URL만 연결할 수 있습니다.');
   const journey = await loadOwnJourney(auth, journeyId);
   if (journey.status === 'abandoned') throw conflict('journey_abandoned', '중단한 여정입니다.');
-  const repo = must(await adminDb().from('repositories').select('github_id, owner, name').eq('id', journey.repository_id).single(), 'repo') as Pick<RepositoryRow, 'github_id' | 'owner' | 'name'>;
+  const repo: Pick<RepositoryRow, 'github_id' | 'owner' | 'name'> = must(await adminDb().from('repositories').select('github_id, owner, name').eq('id', journey.repository_id).single(), 'repo');
 
   let pr;
   try {
@@ -77,15 +77,15 @@ export async function linkPr(auth: AuthContext, journeyId: string, url: string):
 /** Sync one linked PR. Fetch failures never turn into closed_without_merge. */
 export async function syncLinkedPr(p: LinkedPrRow, manual: boolean): Promise<{ changed: boolean; error: GitHubError | null }> {
   const db = adminDb();
-  const repo = must(await db.from('journeys').select('repositories(owner, name)').eq('id', p.journey_id).single(), 'journey repo') as unknown as { repositories: { owner: string; name: string } };
+  const repo = must(await db.from('journeys').select('repositories(owner, name)').eq('id', p.journey_id).single(), 'journey repo');
   try {
     const pr = await fetchPull(repo.repositories.owner, repo.repositories.name, p.number);
     if (pr.github_id !== p.github_pr_id) throw new GitHubError('not_found', 404, 'pr id mismatch');
     const { data, error } = await db.rpc('apply_pr_status', {
       p_linked_pr_id: p.id,
       p_status: derivePrStatus(pr),
-      p_merged_at: pr.merged_at,
-      p_closed_at: pr.closed_at,
+      p_merged_at: sqlNull(pr.merged_at),
+      p_closed_at: sqlNull(pr.closed_at),
       p_title: pr.title,
       p_manual: manual,
     });
@@ -135,7 +135,7 @@ export async function syncTrackedPrs(): Promise<{ checked: number; changed: numb
 /** POST /api/prs/:id/review-interpretations — Korean interpretation with source links; not stored. */
 export async function interpretReviews(auth: AuthContext, linkedPrId: string): Promise<ReviewInterpretation> {
   const p = await loadOwnLinkedPr(auth, linkedPrId);
-  const repo = must(await adminDb().from('journeys').select('repositories(id, owner, name)').eq('id', p.journey_id).single(), 'repo') as unknown as { repositories: { id: number; owner: string; name: string } };
+  const repo = must(await adminDb().from('journeys').select('repositories(id, owner, name)').eq('id', p.journey_id).single(), 'repo');
   let texts;
   try {
     texts = await fetchPullReviewTexts(repo.repositories.owner, repo.repositories.name, p.number);

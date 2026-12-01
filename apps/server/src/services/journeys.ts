@@ -1,7 +1,7 @@
 /** F9 개인 여정 + F6 체크리스트. Mutations via transactional RPCs (state + event). */
 import type { ChecklistItem, Journey, LinkedPr, ReportResult } from '@sos/shared';
 import { CHECKLIST_STAGES } from '@sos/shared';
-import { adminDb, must, maybe } from '@/lib/supabase';
+import { adminDb, asJson, must, maybe, sqlNull } from '@/lib/supabase';
 import { conflict, mapRpcError, notFound, unavailable } from '@/lib/http';
 import type { AuthContext } from '@/lib/auth';
 import { generalChecklist, progressOf, type ChecklistSeed } from '@/domain/checklist';
@@ -36,7 +36,7 @@ export async function createJourney(auth: AuthContext, issueId: number): Promise
     p_user_id: auth.userId,
     p_issue_id: issueId,
     p_rule_version: RULE_VERSION,
-    p_checklist: seeds,
+    p_checklist: asJson(seeds),
   });
   if (rpcErr) throw mapRpcError(rpcErr);
   const res = data as { journey_id: string; created: boolean };
@@ -112,18 +112,18 @@ export async function getJourney(auth: AuthContext, journeyId: string): Promise<
     completed_at: j.completed_at,
     progress: progressOf(items),
     checklist: items,
-    linked_pr: prRes.data ? linkedPrDto(prRes.data as LinkedPrRow) : null,
-    latest_report_id: (reportRes.data?.id as string | undefined) ?? null,
+    linked_pr: prRes.data ? linkedPrDto(prRes.data) : null,
+    latest_report_id: (reportRes.data?.id) ?? null,
   };
 }
 
 export async function listJourneys(auth: AuthContext): Promise<Journey[]> {
   const data = maybe(await auth.db.from('journeys').select('id').order('created_at', { ascending: false }).limit(50), 'journeys.ts:data');
-  return Promise.all((data ?? []).map((r) => getJourney(auth, r.id as string)));
+  return Promise.all((data ?? []).map((r) => getJourney(auth, r.id)));
 }
 
 export async function abandonJourney(auth: AuthContext, journeyId: string, reason?: string): Promise<Journey> {
-  const { error } = await adminDb().rpc('abandon_journey', { p_user_id: auth.userId, p_journey_id: journeyId, p_reason: reason ?? null });
+  const { error } = await adminDb().rpc('abandon_journey', { p_user_id: auth.userId, p_journey_id: journeyId, p_reason: sqlNull(reason) });
   if (error) throw mapRpcError(error);
   return getJourney(auth, journeyId);
 }

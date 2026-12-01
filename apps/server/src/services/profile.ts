@@ -2,6 +2,7 @@
 import type { Profile, ProfileUpdate, StackSuggestion } from '@sos/shared';
 import { CONSENT_VERSION } from '@sos/shared';
 import { adminDb, must, maybe } from '@/lib/supabase';
+import type { TablesUpdate } from '@/lib/database.types';
 import { forbidden, notFound, unavailable } from '@/lib/http';
 import { recordEvent } from '@/lib/events';
 import type { AuthContext } from '@/lib/auth';
@@ -13,14 +14,14 @@ const COLUMNS = 'user_id, github_id, github_login, stacks, experience_level, int
 export async function getProfile(auth: AuthContext): Promise<Profile> {
   const data = maybe(await auth.db.from('profiles').select(COLUMNS).eq('user_id', auth.userId).maybeSingle(), 'profile.ts:data');
   if (!data) throw notFound('profile');
-  return data as Profile;
+  return data;
 }
 
 /** Only allowed fields; saved only with explicit confirmation (schema enforces confirmed: true). */
 export async function updateProfile(auth: AuthContext, input: ProfileUpdate): Promise<Profile> {
   const current = await getProfile(auth);
   const now = new Date().toISOString();
-  const patch: Record<string, unknown> = {
+  const patch: TablesUpdate<'profiles'> = {
     stacks: [...new Set(input.stacks)],
     experience_level: input.experience_level,
     interested_task_types: [...new Set(input.interested_task_types)],
@@ -35,7 +36,7 @@ export async function updateProfile(auth: AuthContext, input: ProfileUpdate): Pr
     patch.public_inference_consent = input.public_inference_consent;
     patch.public_inference_consent_at = now;
   }
-  const saved = must(await adminDb().from('profiles').update(patch).eq('user_id', auth.userId).select(COLUMNS).single(), 'update profile') as Profile;
+  const saved: Profile = must(await adminDb().from('profiles').update(patch).eq('user_id', auth.userId).select(COLUMNS).single(), 'update profile');
   await recordEvent({
     userId: auth.userId,
     name: 'onboarding_stack_confirmed',

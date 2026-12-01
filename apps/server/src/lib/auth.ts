@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server';
-import type { SupabaseClient, User } from '@supabase/supabase-js';
-import { userDbFromCookies, userDbFromToken } from './supabase';
+import type { User } from '@supabase/supabase-js';
+import { userDbFromCookies, userDbFromToken, type Db } from './supabase';
 import { unauthorized } from './http';
 
 export interface AuthContext {
@@ -9,7 +9,7 @@ export interface AuthContext {
   /** GitHub numeric user id from the OAuth identity (F8 author check). */
   githubId: number | null;
   /** RLS-scoped DB client acting as the user. */
-  db: SupabaseClient;
+  db: Db;
 }
 
 function bearer(req: NextRequest): string | null {

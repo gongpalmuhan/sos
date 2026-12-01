@@ -57,7 +57,7 @@ export async function rateReport(auth: AuthContext, reportId: string, useful: bo
   const recorded = await recordEvent({
     userId: auth.userId,
     name: 'report_rated',
-    issueId: data.issue_id as number,
+    issueId: data.issue_id,
     properties: { report_id: reportId, useful, reasons: reasons.join(',') },
     dedupeKey: `report_rated:${auth.userId}:${reportId}`,
   });

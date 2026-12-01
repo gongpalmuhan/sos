@@ -1,5 +1,5 @@
 import type { EventName } from '@sos/shared';
-import { adminDb } from './supabase';
+import { adminDb, asJson } from './supabase';
 import { logError } from './log';
 
 export interface EventInput {
@@ -19,12 +19,12 @@ export async function recordEvent(e: EventInput): Promise<boolean> {
   const { data, error } = await adminDb().rpc('record_event', {
     p_user_id: e.userId,
     p_event_name: e.name,
-    p_journey_id: e.journeyId ?? null,
-    p_issue_id: e.issueId ?? null,
-    p_repository_id: e.repositoryId ?? null,
-    p_properties: e.properties ?? {},
-    p_dedupe_key: e.dedupeKey ?? null,
-    p_event_id: e.eventId ?? null,
+    p_journey_id: e.journeyId ?? undefined,
+    p_issue_id: e.issueId ?? undefined,
+    p_repository_id: e.repositoryId ?? undefined,
+    p_properties: asJson(e.properties ?? {}),
+    p_dedupe_key: e.dedupeKey ?? undefined,
+    p_event_id: e.eventId ?? undefined,
   });
   if (error) {
     logError('record_event_failed', error, { name: e.name });

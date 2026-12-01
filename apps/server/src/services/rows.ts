@@ -1,107 +1,68 @@
-/** Row shapes for the tables we read (subset of columns). Kept in sync with supabase/migrations. */
-import type { IssueEligibility, JourneyStatus, PrStatus, ReportStatus, SourceKind, TaskBurden, TaskType } from '@sos/shared';
+/**
+ * Row shapes for the columns services read, derived from the generated DB types: a renamed or
+ * removed column is a compile error here. jsonb columns are `Json` in the generated types, so
+ * only those get a concrete shape below — keep them in step with what the code writes.
+ */
+import type { Reason } from '@sos/shared';
+import type { Tables } from '@/lib/database.types';
 import type { IssueSignals, LabelConfig, OperatorFlags } from '@/domain/recommendation';
 
-export interface RepositoryRow {
-  id: number;
-  github_id: number;
-  owner: string;
-  name: string;
-  html_url: string;
-  description: string | null;
-  primary_language: string | null;
-  stack_tags: string[];
-  license_spdx: string | null;
-  default_branch: string | null;
-  status: 'candidate' | 'approved' | 'rejected' | 'retired';
-  approval_reason: string | null;
-  contributing_url: string | null;
-  label_config: LabelConfig;
-  last_commit_at: string | null;
-  last_maintainer_activity_at: string | null;
-  open_issues_count: number | null;
-  last_synced_at: string | null;
-  issues_synced_at: string | null;
+/** Pick columns of a table and give jsonb columns their real shape. */
+type RowOf<T, K extends keyof T, Json extends Partial<Record<K, unknown>> = Record<never, never>> = Omit<Pick<T, K>, keyof Json> & Json;
+
+export type RepositoryRow = RowOf<
+  Tables<'repositories'>,
+  | 'id' | 'github_id' | 'owner' | 'name' | 'html_url' | 'description' | 'primary_language' | 'stack_tags'
+  | 'license_spdx' | 'default_branch' | 'status' | 'approval_reason' | 'contributing_url' | 'label_config'
+  | 'last_commit_at' | 'last_maintainer_activity_at' | 'open_issues_count' | 'last_synced_at' | 'issues_synced_at',
+  { label_config: LabelConfig }
+>;
+
+export type IssueRow = RowOf<
+  Tables<'issues'>,
+  | 'id' | 'github_id' | 'repository_id' | 'number' | 'title' | 'html_url' | 'state' | 'labels' | 'eligibility'
+  | 'exclusion_reasons' | 'signals' | 'signal_count' | 'task_type' | 'burden' | 'burden_reasons'
+  | 'work_claim_signals' | 'operator_flags' | 'last_maintainer_comment_at' | 'comments_count' | 'rule_version'
+  | 'github_updated_at' | 'last_checked_at' | 'last_check_error',
+  {
+    exclusion_reasons: Reason[];
+    signals: Partial<IssueSignals>;
+    burden_reasons: Reason[];
+    work_claim_signals: Reason[];
+    operator_flags: OperatorFlags;
+  }
+>;
+
+export type SourceDocumentRow = RowOf<
+  Tables<'source_documents'>,
+  | 'id' | 'repository_id' | 'issue_id' | 'kind' | 'github_ref' | 'url' | 'title' | 'content' | 'content_hash'
+  | 'truncated' | 'fetched_at'
+>;
+
+export type JourneyRow = RowOf<
+  Tables<'journeys'>,
+  'id' | 'user_id' | 'issue_id' | 'repository_id' | 'status' | 'selected_at' | 'abandoned_at' | 'completed_at'
+>;
+
+export type LinkedPrRow = RowOf<
+  Tables<'linked_prs'>,
+  | 'id' | 'journey_id' | 'user_id' | 'github_pr_id' | 'github_repo_id' | 'number' | 'url' | 'title' | 'status'
+  | 'status_changed_at' | 'merged_at' | 'fetch_error' | 'last_success_at' | 'last_manual_refresh_at'
+>;
+
+export type ReportRow = RowOf<
+  Tables<'reports'>,
+  | 'id' | 'issue_id' | 'cache_key' | 'status' | 'result' | 'failure_reason' | 'insufficient_items' | 'created_at'
+  | 'job_started_at' | 'completed_at' | 'requested_by',
+  { result: unknown; insufficient_items: string[] | null }
+>;
+
+/** jsonb read boundary: the generated types say `Json` for jsonb columns; the RowOf types above give them their shape. */
+export function asRows<R>(data: readonly object[] | null): R[] {
+  return (data ?? []) as unknown as R[];
 }
 
-export interface IssueRow {
-  id: number;
-  github_id: number;
-  repository_id: number;
-  number: number;
-  title: string;
-  html_url: string;
-  state: string;
-  labels: string[];
-  eligibility: IssueEligibility;
-  exclusion_reasons: { code: string; message: string; source_url?: string }[];
-  signals: Partial<IssueSignals>;
-  signal_count: number;
-  task_type: TaskType;
-  burden: TaskBurden;
-  burden_reasons: { code: string; message: string; source_url?: string }[];
-  work_claim_signals: { code: string; message: string; source_url?: string }[];
-  operator_flags: OperatorFlags;
-  last_maintainer_comment_at: string | null;
-  comments_count: number;
-  rule_version: string | null;
-  github_updated_at: string | null;
-  last_checked_at: string | null;
-  last_check_error: string | null;
-}
-
-export interface SourceDocumentRow {
-  id: number;
-  repository_id: number;
-  issue_id: number | null;
-  kind: SourceKind;
-  github_ref: string;
-  url: string;
-  title: string | null;
-  content: string;
-  content_hash: string;
-  truncated: boolean;
-  fetched_at: string;
-}
-
-export interface JourneyRow {
-  id: string;
-  user_id: string;
-  issue_id: number;
-  repository_id: number;
-  status: JourneyStatus;
-  selected_at: string;
-  abandoned_at: string | null;
-  completed_at: string | null;
-}
-
-export interface LinkedPrRow {
-  id: string;
-  journey_id: string;
-  user_id: string;
-  github_pr_id: number;
-  github_repo_id: number;
-  number: number;
-  url: string;
-  title: string | null;
-  status: PrStatus;
-  status_changed_at: string;
-  merged_at: string | null;
-  fetch_error: string | null;
-  last_success_at: string;
-  last_manual_refresh_at: string | null;
-}
-
-export interface ReportRow {
-  id: string;
-  issue_id: number;
-  cache_key: string;
-  status: ReportStatus;
-  result: unknown;
-  failure_reason: string | null;
-  insufficient_items: string[] | null;
-  created_at: string;
-  job_started_at: string | null;
-  completed_at: string | null;
-  requested_by: string | null;
+/** Single-row version of `asRows`, for rows whose jsonb columns have a shape above. */
+export function asRow<R>(data: object): R {
+  return data as unknown as R;
 }

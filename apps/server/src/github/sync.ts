@@ -2,12 +2,13 @@
  * Collection & freshness (확정서 §8.4). Writes go through the service-role client only.
  */
 import type { SourceKind } from '@sos/shared';
-import { adminDb, must, maybe } from '@/lib/supabase';
+import { adminDb, asJson, must, maybe } from '@/lib/supabase';
 import { logInfo, logWarn } from '@/lib/log';
 import { evaluateIssue, type IssueFacts } from '@/domain/recommendation';
 import { chunkText, sha256, clampTokens } from '@/domain/text';
-import type { IssueRow, RepositoryRow } from '@/services/rows';
-import { GitHubError, toGitHubError } from './client';
+import { asRow, type IssueRow, type RepositoryRow } from '@/services/rows';
+import type { TablesInsert } from '@/lib/database.types';
+import { type GitHubError, toGitHubError } from './client';
 import {
   fetchContributing,
   fetchIndexCandidates,
@@ -39,7 +40,7 @@ export async function withSyncRun<T extends Record<string, unknown>>(
   const run = maybe(await db.from('sync_runs').insert({ kind, target, job_id: jobId ?? null }).select('id').single(), 'sync.ts:run');
   try {
     const stats = await fn();
-    if (run) await db.from('sync_runs').update({ status: 'succeeded', stats, finished_at: new Date().toISOString() }).eq('id', run.id);
+    if (run) await db.from('sync_runs').update({ status: 'succeeded', stats: asJson(stats), finished_at: new Date().toISOString() }).eq('id', run.id);
     return stats;
   } catch (err) {
     const ge = toGitHubError(err);
@@ -100,13 +101,13 @@ export async function upsertSource(input: SourceInput): Promise<{ id: number; ch
 
   if (existing && existing.content_hash === hash) {
     await db.from('source_documents').update({ fetched_at: row.fetched_at, url: row.url, title: row.title, issue_id: row.issue_id }).eq('id', existing.id);
-    return { id: existing.id as number, changed: false };
+    return { id: existing.id, changed: false };
   }
 
-  const saved = must(
+  const saved: { id: number } = must(
     await db.from('source_documents').upsert(row, { onConflict: 'repository_id,kind,github_ref' }).select('id').single(),
     'upsert source_documents',
-  ) as { id: number };
+  );
 
   const chunks = chunkText(`${input.title ? `${input.title}\n\n` : ''}${clamped.text}`);
   await db.from('document_chunks').delete().eq('source_id', saved.id);
@@ -192,7 +193,7 @@ function issueFacts(s: IssueSnapshot, flags: IssueRow['operator_flags'] | undefi
   };
 }
 
-function issueRowFromSnapshot(repo: Pick<RepositoryRow, 'id' | 'contributing_url' | 'label_config'>, s: IssueSnapshot, flags: IssueRow['operator_flags'] | undefined, now: Date) {
+function issueRowFromSnapshot(repo: Pick<RepositoryRow, 'id' | 'contributing_url' | 'label_config'>, s: IssueSnapshot, flags: IssueRow['operator_flags'] | undefined, now: Date): TablesInsert<'issues'> {
   const ev = evaluateIssue(issueFacts(s, flags), { contributing_url: repo.contributing_url, label_config: repo.label_config ?? {} }, now);
   return {
     github_id: s.github_id,
@@ -209,14 +210,14 @@ function issueRowFromSnapshot(repo: Pick<RepositoryRow, 'id' | 'contributing_url
     body_length: s.body.length,
     comments_count: s.comments_count,
     last_maintainer_comment_at: ev.last_maintainer_comment_at,
-    work_claim_signals: ev.work_claim_signals,
-    signals: ev.signals,
+    work_claim_signals: asJson(ev.work_claim_signals),
+    signals: asJson(ev.signals),
     signal_count: ev.signal_count,
     eligibility: ev.eligibility,
-    exclusion_reasons: ev.exclusion_reasons,
+    exclusion_reasons: asJson(ev.exclusion_reasons),
     task_type: ev.task_type,
     burden: ev.burden,
-    burden_reasons: ev.burden_reasons,
+    burden_reasons: asJson(ev.burden_reasons),
     rule_version: ev.rule_version,
     github_created_at: s.created_at,
     github_updated_at: s.updated_at,
@@ -228,7 +229,7 @@ function issueRowFromSnapshot(repo: Pick<RepositoryRow, 'id' | 'contributing_url
 async function existingFlags(repositoryId: number, githubIds: number[]): Promise<Map<number, IssueRow['operator_flags']>> {
   if (!githubIds.length) return new Map();
   const data = maybe(await adminDb().from('issues').select('github_id, operator_flags').eq('repository_id', repositoryId).in('github_id', githubIds), 'sync.ts:data');
-  return new Map((data ?? []).map((r) => [r.github_id as number, r.operator_flags as IssueRow['operator_flags']]));
+  return new Map((data ?? []).map((r) => [r.github_id, r.operator_flags as IssueRow['operator_flags']]));
 }
 
 export async function syncIssues(repo: RepositoryRow, opts: { full?: boolean } = {}) {
@@ -293,15 +294,15 @@ export async function syncIssues(repo: RepositoryRow, opts: { full?: boolean } =
  */
 export async function refreshIssue(issueId: number, maxAgeMs: number): Promise<{ issue: IssueRow; snapshot: IssueSnapshot | null; error: GitHubError | null }> {
   const db = adminDb();
-  const current = must(await db.from('issues').select('*').eq('id', issueId).single(), 'load issue') as IssueRow;
+  const current = asRow<IssueRow>(must(await db.from('issues').select('*').eq('id', issueId).single(), 'load issue'));
   const age = current.last_checked_at ? Date.now() - Date.parse(current.last_checked_at) : Infinity;
   if (age <= maxAgeMs) return { issue: current, snapshot: null, error: null };
 
-  const repo = must(await db.from('repositories').select('*').eq('id', current.repository_id).single(), 'load repo') as RepositoryRow;
+  const repo = asRow<RepositoryRow>(must(await db.from('repositories').select('*').eq('id', current.repository_id).single(), 'load repo'));
   try {
     const snap = await fetchIssue(repo.owner, repo.name, repo.github_id, current.number);
     const row = issueRowFromSnapshot(repo, snap, current.operator_flags, new Date());
-    const updated = must(await db.from('issues').update(row).eq('id', issueId).select('*').single(), 'update issue') as IssueRow;
+    const updated = asRow<IssueRow>(must(await db.from('issues').update(row).eq('id', issueId).select('*').single(), 'update issue'));
     return { issue: updated, snapshot: snap, error: null };
   } catch (err) {
     const ge = toGitHubError(err);

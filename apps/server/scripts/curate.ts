@@ -9,12 +9,12 @@
  *   pnpm --filter @sos/server curate labels <owner/name> <in_progress|paused|security|advanced|beginner|needs_review> <label,...>
  *   pnpm --filter @sos/server curate generation <on|off>
  */
-import { adminDb, must, maybe } from '@/lib/supabase';
+import { adminDb, asJson, must, maybe } from '@/lib/supabase';
 import { runCurationChecks } from '@/domain/curation';
 import { evaluateIssue, type OperatorFlags } from '@/domain/recommendation';
 import { fetchReadme, fetchRepo, readmeHasContributingSection } from '@/github/fetchers';
 import { syncIssues, syncRepository } from '@/github/sync';
-import type { IssueRow, RepositoryRow } from '@/services/rows';
+import { asRow, type IssueRow, type RepositoryRow } from '@/services/rows';
 
 const FLAGS: (keyof OperatorFlags)[] = ['expected_outcome_confirmed', 'in_progress', 'contribution_paused', 'core_redesign', 'security'];
 const LABEL_KEYS = ['in_progress', 'paused', 'security', 'advanced', 'beginner', 'needs_review'];
@@ -42,11 +42,11 @@ async function check(target: string | undefined) {
   const existing = maybe(await db.from('repositories').select('id, status').eq('github_id', meta.github_id).maybeSingle(), 'curate.ts:existing');
   const base = { github_id: meta.github_id, owner: meta.owner, name: meta.name, html_url: meta.html_url, primary_language: meta.primary_language, ...(stack ? { stack_tags: stack } : {}) };
   const repoId = existing
-    ? (await db.from('repositories').update(base).eq('id', existing.id), existing.id as number)
-    : (must(await db.from('repositories').insert({ ...base, status: 'candidate' }).select('id').single(), 'insert repo') as { id: number }).id;
+    ? (await db.from('repositories').update(base).eq('id', existing.id), existing.id)
+    : must(await db.from('repositories').insert({ ...base, status: 'candidate' }).select('id').single(), 'insert repo').id;
 
   await syncRepository({ id: repoId, owner: meta.owner, name: meta.name });
-  const repo = must(await db.from('repositories').select('*').eq('id', repoId).single(), 'repo') as RepositoryRow;
+  const repo = asRow<RepositoryRow>(must(await db.from('repositories').select('*').eq('id', repoId).single(), 'repo'));
   const sync = await syncIssues(repo, { full: true });
   const readme = await fetchReadme(meta.owner, meta.name);
 
@@ -62,7 +62,7 @@ async function check(target: string | undefined) {
     last_maintainer_activity_at: repo.last_maintainer_activity_at,
     eligible_issue_count: sync.eligible,
   });
-  await db.from('repositories').update({ curation_checks: { ...result, checked_at: new Date().toISOString() } }).eq('id', repoId);
+  await db.from('repositories').update({ curation_checks: asJson({ ...result, checked_at: new Date().toISOString() }) }).eq('id', repoId);
 
   console.log(`\n${meta.owner}/${meta.name} (id=${repoId}, status=${existing?.status ?? 'candidate'})`);
   for (const c of result.checks) console.log(`  ${c.passed ? 'PASS' : 'FAIL'}  ${c.key.padEnd(24)} ${c.detail}`);
@@ -108,7 +108,7 @@ async function flag(target: string | undefined, key: string | undefined, sourceU
   if (!sourceUrl || !/^https:\/\/github\.com\//.test(sourceUrl)) throw new Error('a GitHub source URL is required for every operator flag');
   const repo = await loadRepo(m[1]!, m[2]!);
   const db = adminDb();
-  const issue = must(await db.from('issues').select('*').eq('repository_id', repo.id).eq('number', Number(m[3])).single(), 'issue') as IssueRow & { body_length: number };
+  const issue = asRow<IssueRow & { body_length: number }>(must(await db.from('issues').select('*').eq('repository_id', repo.id).eq('number', Number(m[3])).single(), 'issue'));
   const flags: OperatorFlags = { ...issue.operator_flags, [key as keyof OperatorFlags]: { source_url: sourceUrl, ...(note ? { note } : {}) } };
   // Re-evaluate with the stored facts so the flag takes effect before the next sync.
   const ev = evaluateIssue(
@@ -116,7 +116,7 @@ async function flag(target: string | undefined, key: string | undefined, sourceU
     { contributing_url: repo.contributing_url, label_config: repo.label_config },
   );
   const stricter = issue.eligibility === 'excluded' ? 'excluded' : ev.eligibility;
-  await db.from('issues').update({ operator_flags: flags, eligibility: stricter, signals: { ...issue.signals, expected_outcome_confirmed: Boolean(flags.expected_outcome_confirmed) } }).eq('id', issue.id);
+  await db.from('issues').update({ operator_flags: asJson(flags), eligibility: stricter, signals: asJson({ ...issue.signals, expected_outcome_confirmed: Boolean(flags.expected_outcome_confirmed) }) }).eq('id', issue.id);
   console.log(`flag ${key} set on ${target}; eligibility=${stricter} (full re-evaluation on next sync)`);
 }
 

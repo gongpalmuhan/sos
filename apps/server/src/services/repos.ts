@@ -11,7 +11,7 @@ import {
   reasonsFromSignals,
   type IssueSignals,
 } from '@/domain/recommendation';
-import type { IssueRow, RepositoryRow } from './rows';
+import { asRows, type IssueRow, type RepositoryRow } from './rows';
 
 const REPO_COLUMNS = 'id, github_id, owner, name, html_url, description, primary_language, stack_tags, license_spdx, approval_reason, contributing_url, last_commit_at, last_maintainer_activity_at, open_issues_count, last_synced_at, issues_synced_at, label_config, default_branch, status';
 
@@ -25,7 +25,7 @@ async function eligibleCounts(repoIds: number[]): Promise<Map<number, number>> {
     .eq('eligibility', 'eligible')
     .gte('last_checked_at', cutoff), 'repos.ts:data');
   const m = new Map<number, number>();
-  for (const r of data ?? []) m.set(r.repository_id as number, (m.get(r.repository_id as number) ?? 0) + 1);
+  for (const r of data ?? []) m.set(r.repository_id, (m.get(r.repository_id) ?? 0) + 1);
   return m;
 }
 
@@ -88,7 +88,7 @@ export async function recommendIssues(
   }
 
   const data = maybe(await db.from('issues').select('*').eq('repository_id', repositoryId).eq('state', 'open'), 'repos.ts:data');
-  const issues = ((data ?? []) as IssueRow[]).map((i) => {
+  const issues = asRows<IssueRow>(data).map((i) => {
     const signals: IssueSignals = {
       beginner_label: Boolean(i.signals.beginner_label),
       expected_outcome_confirmed: Boolean(i.signals.expected_outcome_confirmed),

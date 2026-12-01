@@ -3,7 +3,7 @@
  */
 import type { Report, ReportResult, SourceKind } from '@sos/shared';
 import { reportModelOutputSchema } from '@sos/shared';
-import { adminDb, must, maybe } from '@/lib/supabase';
+import { adminDb, must, maybe, sqlNull } from '@/lib/supabase';
 import { conflict, notFound, unavailable, mapRpcError } from '@/lib/http';
 import { logInfo } from '@/lib/log';
 import type { AuthContext } from '@/lib/auth';
@@ -17,7 +17,7 @@ import { PROMPT_VERSION, SCHEMA_VERSION, chatModel } from '@/ai/models';
 import { REPORT_SYSTEM, SOURCE_BUDGET_TOKENS, renderSources, reportPrompt } from '@/ai/prompts';
 import { inngest, EVENTS } from '@/inngest/client';
 import { assertGenerationAllowed, assertReportQuota } from './quota';
-import type { IssueRow, JourneyRow, ReportRow, RepositoryRow } from './rows';
+import { asRow, type IssueRow, type JourneyRow, type ReportRow, type RepositoryRow } from './rows';
 
 export const ISSUE_RECHECK_MS = 15 * 60_000;
 export const REPORT_DELAY_NOTICE_MS = 120_000;
@@ -28,7 +28,7 @@ const SEARCH_SCOPE = '동일 저장소의 최근 12개월 이슈(최대 500건)�
 export async function loadOwnJourney(auth: AuthContext, journeyId: string): Promise<JourneyRow> {
   const data = maybe(await auth.db.from('journeys').select('*').eq('id', journeyId).maybeSingle(), 'reports.ts:data');
   if (!data) throw notFound('journey');
-  return data as JourneyRow;
+  return data;
 }
 
 async function cacheKeyFor(issue: IssueRow): Promise<{ key: string; hashes: Record<string, string> }> {
@@ -40,7 +40,7 @@ async function cacheKeyFor(issue: IssueRow): Promise<{ key: string; hashes: Reco
     .in('kind', ['contributing', 'readme']), 'reports.ts:docs');
   const hashes: Record<string, string> = {
     issue: sha256(`${issue.github_id}:${issue.github_updated_at}:${issue.comments_count}:${issue.state}`),
-    ...Object.fromEntries((docs ?? []).map((d) => [d.kind as string, d.content_hash as string])),
+    ...Object.fromEntries((docs ?? []).map((d) => [d.kind as string, d.content_hash])),
   };
   const key = sha256(JSON.stringify({ hashes, model: chatModel('default').id, PROMPT_VERSION, SCHEMA_VERSION }));
   return { key, hashes };
@@ -81,10 +81,10 @@ export async function requestReport(auth: AuthContext, journeyId: string): Promi
 
   let row: ReportRow;
   if (existing) {
-    row = must(
+    row = asRow<ReportRow>(must(
       await db.from('reports').update({ status: 'queued', failure_reason: null, requested_by: auth.userId, created_at: new Date().toISOString(), completed_at: null }).eq('id', existing.id).select('*').single(),
       'requeue report',
-    ) as ReportRow;
+    ));
   } else {
     const ins = await db
       .from('reports')
@@ -93,7 +93,7 @@ export async function requestReport(auth: AuthContext, journeyId: string): Promi
       .single();
     if (ins.error?.code === '23505') {
       // A concurrent request created the same report: reuse it (single job per source version).
-      const again = must(await db.from('reports').select('*').eq('cache_key', key).single(), 'load report') as ReportRow;
+      const again = asRow<ReportRow>(must(await db.from('reports').select('*').eq('cache_key', key).single(), 'load report'));
       return { report: toReportDto(again), reused: true };
     }
     if (ins.error) throw mapRpcError(ins.error);
@@ -160,7 +160,7 @@ async function collectSources(issue: IssueRow, repo: RepositoryRow) {
   for (const ref of snap.linked_refs.slice(0, MAX_LINKED_REFS)) {
     const githubRef = ref.kind === 'pull_request' ? `pr:${ref.number}` : `issue:${ref.number}`;
     const have = maybe(await db.from('source_documents').select('id').eq('repository_id', repo.id).eq('github_ref', githubRef).limit(1).maybeSingle(), 'reports.ts:have');
-    if (have) { linkedIds.push(have.id as number); continue; }
+    if (have) { linkedIds.push(have.id); continue; }
     if (ref.kind === 'pull_request') {
       const pr = await fetchPull(repo.owner, repo.name, ref.number);
       const st = pr.merged_at ? 'merged' : pr.state;
@@ -179,7 +179,7 @@ async function collectSources(issue: IssueRow, repo: RepositoryRow) {
   const { data: hits, error } = await db.rpc('hybrid_search_chunks', {
     p_repository_id: repo.id,
     p_query_text: snap.title.replace(/[^\p{L}\p{N}_ .-]+/gu, ' ').slice(0, 300),
-    p_query_embedding: queryVec ? toVector(queryVec) : null,
+    p_query_embedding: sqlNull(queryVec ? toVector(queryVec) : null),
     p_match_count: 20,
     p_candidates: 20,
     p_rrf_k: 60,
@@ -196,7 +196,7 @@ async function collectSources(issue: IssueRow, repo: RepositoryRow) {
   }
 
   const ruleDocs = maybe(await db.from('source_documents').select('id').eq('repository_id', repo.id).in('kind', ['contributing', 'readme']), 'reports.ts:ruleDocs');
-  const allIds = [...new Set([issueSrc.id, ...(ruleDocs ?? []).map((d) => d.id as number), ...linkedIds, ...commentIds, ...retrieved.map((r) => r.source_id)])];
+  const allIds = [...new Set([issueSrc.id, ...(ruleDocs ?? []).map((d) => d.id), ...linkedIds, ...commentIds, ...retrieved.map((r) => r.source_id)])];
   const rows = maybe(await db.from('source_documents').select('id, kind, url, title, content').in('id', allIds), 'reports.ts:rows');
   const byId = new Map(((rows ?? []) as SourceRowLite[]).map((r) => [r.id, r]));
 
@@ -204,7 +204,7 @@ async function collectSources(issue: IssueRow, repo: RepositoryRow) {
   const ordered: { row: SourceRowLite; content: string }[] = [];
   const push = (id: number, content?: string) => { const r = byId.get(id); if (r) ordered.push({ row: r, content: content ?? r.content }); };
   push(issueSrc.id);
-  for (const d of ruleDocs ?? []) push(d.id as number);
+  for (const d of ruleDocs ?? []) push(d.id);
   for (const id of linkedIds) push(id);
   for (const r of retrieved) if (!linkedIds.includes(r.source_id)) push(r.source_id, r.content);
   for (const id of commentIds) push(id);
@@ -229,12 +229,12 @@ async function collectSources(issue: IssueRow, repo: RepositoryRow) {
 /** Executed inside the Inngest job. Never exposes unvalidated output. */
 export async function runReportGeneration(reportId: string, jobId?: string): Promise<{ status: string }> {
   const db = adminDb();
-  const report = must(await db.from('reports').select('*').eq('id', reportId).single(), 'load report') as ReportRow;
+  const report = asRow<ReportRow>(must(await db.from('reports').select('*').eq('id', reportId).single(), 'load report'));
   if (report.status === 'ready' || report.status === 'insufficient_evidence') return { status: report.status };
   await db.from('reports').update({ status: 'running', job_started_at: new Date().toISOString() }).eq('id', reportId);
 
-  const issue = must(await db.from('issues').select('*').eq('id', report.issue_id).single(), 'load issue') as IssueRow;
-  const repo = must(await db.from('repositories').select('*').eq('id', issue.repository_id).single(), 'load repo') as RepositoryRow;
+  const issue = asRow<IssueRow>(must(await db.from('issues').select('*').eq('id', report.issue_id).single(), 'load issue'));
+  const repo = asRow<RepositoryRow>(must(await db.from('repositories').select('*').eq('id', issue.repository_id).single(), 'load repo'));
 
   const { snap, supplied, retrieval } = await collectSources(issue, repo);
   const { text, used } = renderSources(supplied, SOURCE_BUDGET_TOKENS);
