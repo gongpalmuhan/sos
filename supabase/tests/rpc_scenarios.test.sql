@@ -1,15 +1,23 @@
--- Scenario checks for journey / PR RPCs. Run against a migrated database (service role).
--- Fails with an exception on the first broken assertion.
-\set ON_ERROR_STOP on
+-- pgTAP: journey / PR RPC scenarios and RLS. Run with `pnpm db:test` against the local database.
+-- Everything runs in one transaction and is rolled back.
 begin;
+create extension if not exists pgtap with schema extensions;
+set search_path = public, extensions;
+select plan(6);
+
+-- Schema-wide guard: a table added without RLS is readable by anyone with the anon key.
+select is(
+  (select array_agg(c.relname::text order by c.relname) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity),
+  null,
+  'public 스키마의 모든 테이블에 RLS가 켜져 있다'
+);
 
 insert into auth.users (id, raw_user_meta_data) values
   ('00000000-0000-0000-0000-000000000001', '{"provider_id":"101","user_name":"alice"}'),
   ('00000000-0000-0000-0000-000000000002', '{"provider_id":"202","user_name":"bob"}');
 
-do $$ begin
-  assert (select github_id from public.profiles where github_login = 'alice') = 101, 'profile trigger';
-end $$;
+select is((select github_id from public.profiles where github_login = 'alice'), 101::bigint, '가입 트리거가 GitHub id로 프로필을 만든다');
 
 insert into public.repositories (github_id, owner, name, html_url, status, approval_reason)
 values (1, 'acme', 'widget', 'https://github.com/acme/widget', 'approved', 'Clear CONTRIBUTING and active maintainers');
@@ -17,7 +25,9 @@ insert into public.issues (github_id, repository_id, number, title, html_url, st
 select g, (select id from public.repositories where github_id = 1), g, 'Issue ' || g, 'https://github.com/acme/widget/issues/' || g, 'open'
 from generate_series(11, 13) g;
 
-do $$
+-- Each ASSERT below names its rule; a failure shows that name in the pgTAP diagnostics.
+select lives_ok($tap$
+do $scenario$
 declare
   u uuid := '00000000-0000-0000-0000-000000000001';
   i1 bigint := (select id from public.issues where github_id = 11);
@@ -98,26 +108,24 @@ begin
   -- re-select after abandon creates a new journey
   r := public.create_journey(u, (select id from public.issues where github_id = 13), 'v1', '[]');
   assert (r ->> 'created')::boolean, 'reselect after abandon';
-end $$;
+end $scenario$;
+$tap$, '여정·체크리스트·PR 상태 전이, 멱등, 이벤트 1회 기록 시나리오');
 
--- RLS: authenticated user sees only own journeys; cannot execute mutating RPCs
+-- RLS: an authenticated user sees only their own journeys and cannot run mutating RPCs.
 grant usage on schema public to authenticated;
 grant select on all tables in schema public to authenticated;
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000002', true);
-do $$ begin
-  assert (select count(*) from public.journeys) = 0, 'bob sees no journeys';
-end $$;
+select is((select count(*) from public.journeys), 0::bigint, '다른 사용자의 여정은 보이지 않는다');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
-do $$ begin
-  assert (select count(*) from public.journeys) = 4, 'alice sees her journeys';
-  begin
-    perform public.abandon_journey('00000000-0000-0000-0000-000000000001', gen_random_uuid(), 'x');
-    assert false, 'authenticated must not execute RPC';
-  exception when insufficient_privilege then null;
-  end;
-end $$;
+select is((select count(*) from public.journeys), 4::bigint, '본인 여정은 모두 보인다');
+select throws_ok(
+  $tap$ select public.abandon_journey('00000000-0000-0000-0000-000000000001', gen_random_uuid(), 'x') $tap$,
+  '42501',
+  null,
+  'authenticated 역할은 상태 변경 RPC를 직접 실행할 수 없다'
+);
 reset role;
 
-select 'ALL RPC SCENARIOS PASSED' as result;
+select * from finish();
 rollback;
