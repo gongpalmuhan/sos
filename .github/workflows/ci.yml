@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint · typecheck · unit tests · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  database:
+    name: DB types · pgTAP · API integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Start local Supabase (applies migrations)
+        # Only the services the tests use: Postgres, Auth, REST, the API gateway and pg-meta (type generation).
+        run: pnpm exec supabase start -x realtime,storage-api,imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor
+      - name: Generated DB types match the migrations
+        run: |
+          pnpm db:types
+          if [ -n "$(git status --porcelain -- apps/server/src/lib/database.types.ts)" ]; then
+            git diff -- apps/server/src/lib/database.types.ts | head -50
+            echo "::error::database.types.ts does not match the migrations. Run 'pnpm db:reset && pnpm db:types' and commit the result."
+            exit 1
+          fi
+      - run: pnpm db:test
+      - run: pnpm test:integration
