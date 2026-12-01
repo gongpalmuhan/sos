@@ -9,9 +9,21 @@
     "dev:server": "pnpm --filter @sos/server dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test"
+    "test": "pnpm -r test",
+    "lint": "eslint .",
+    "db:start": "supabase start",
+    "db:reset": "supabase db reset",
+    "db:types": "supabase gen types typescript --local --schema public > apps/server/src/lib/database.types.ts",
+    "db:test": "supabase test db",
+    "test:integration": "pnpm --filter @sos/server test:integration"
   },
   "devDependencies": {
-    "typescript": "^5.9.3"
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.15.0",
+    "eslint-config-next": "^16.4.6",
+    "globals": "^17.14.0",
+    "supabase": "2.122.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0"
   }
 }
