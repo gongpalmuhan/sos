@@ -8,7 +8,8 @@ export const MAINTAINER_WINDOW_DAYS = 90;
 export const ALLOWED_LANGUAGES = ['JavaScript', 'TypeScript', 'Python'];
 
 export interface CurationFacts {
-  visibility: 'public' | 'private' | string;
+  /** GitHub repo visibility, e.g. 'public' or 'private'. */
+  visibility: string;
   archived: boolean;
   disabled: boolean;
   license_spdx: string | null;
