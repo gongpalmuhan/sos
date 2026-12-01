@@ -9,7 +9,8 @@
     "start": "next start --port 4000",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "curate": "tsx --env-file-if-exists=.env.local scripts/curate.ts"
+    "curate": "tsx --env-file-if-exists=.env.local scripts/curate.ts",
+    "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
