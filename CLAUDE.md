@@ -1,6 +1,6 @@
 # SOS 작업 규칙
 
-API·DB·아키텍처 설계는 설계자(저장소 소유자)가 하고, 구현은 AI가 합니다. 이 파일은 구현하는 AI가 지킬 규칙입니다. 제품 범위는 [docs/mvp-scope.md](docs/mvp-scope.md), 실행 방법은 [README.md](README.md)와 [apps/server/README.md](apps/server/README.md)를 따릅니다.
+API·DB·아키텍처 설계는 설계자(저장소 소유자)가 하고, 구현은 AI가 합니다. 이 파일은 구현하는 AI가 지킬 규칙입니다. 제품 범위는 [mvp-scope.md](../sos-spec/docs/mvp-scope.md), 실행 방법은 [README.md](README.md)와 [server-guide.md](../sos-spec/docs/server-guide.md)를 따릅니다. 기획·개발 문서는 옆 폴더의 `sos-spec` 저장소에만 두고, 이 저장소에는 제품 코드만 둡니다.
 
 ## 설계 원본: 승인 없이 수정하지 않음
 
@@ -22,7 +22,7 @@ API·DB·아키텍처 설계는 설계자(저장소 소유자)가 하고, 구현
 - **라우트** (`apps/server/src/app/api/**/route.ts`)는 얇게 둡니다. 인증 → 계약의 `body`/`query` 스키마로 파싱 → 서비스 호출 → `respond(계약, 상태 코드, 데이터)`. `json()`을 직접 쓰지 않습니다. `respond`는 응답 타입을 컴파일 시점에 검사하고, 개발·테스트에서는 런타임에도 검증합니다.
 - **DB 접근**은 `Database` 제네릭이 붙은 클라이언트(`adminDb()`, `requireAuth().db`)로만 합니다. 행 타입은 `Tables<'테이블'>`에서 가져오고 손으로 인터페이스를 다시 쓰지 않습니다. `as` 캐스트로 타입 오류를 덮지 않습니다.
 - **상태 변경과 이벤트 기록**은 같은 트랜잭션이 필요하므로 마이그레이션에 정의된 RPC를 호출합니다. RPC 본문을 바꿔야 하면 설계 변경으로 보고 제안합니다.
-- **개인정보**: 사용자 GitHub provider token, 사용자가 입력한 의도·초안·리뷰 해석 본문은 저장하지 않습니다. 분석 이벤트 속성에도 넣지 않습니다. ([MVP 범위 §데이터와 권한](docs/mvp-scope.md#데이터와-권한))
+- **개인정보**: 사용자 GitHub provider token, 사용자가 입력한 의도·초안·리뷰 해석 본문은 저장하지 않습니다. 분석 이벤트 속성에도 넣지 않습니다. ([MVP 범위 §데이터와 권한](../sos-spec/docs/mvp-scope.md#데이터와-권한))
 
 ## 완료 기준
 
